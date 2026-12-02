@@ -501,10 +501,19 @@ class contraction {
         EdgeWeight sumweight_contested = 0;
 
         auto coarser = std::make_shared<typename GraphPtr::element_type>();
-        std::vector<std::vector<std::pair<PartitionID, EdgeWeight> > >
-        building_tool(num_nodes);
         std::vector<size_t> degrees(num_nodes);
-        growt::uaGrow<xxhash<uint64_t> > new_edges(1024 * 1024);
+        // One key is inserted per edge of the coarse graph, and only from the
+        // endpoint in the larger cluster, so m/2 bounds the keys, as does the
+        // number of vertex pairs of the coarse graph. The bound is capped,
+        // because growt fills a freshly allocated table from one thread and
+        // migrates a growing one from all of them: starting small and letting
+        // the table grow beats pre-allocating for the bound.
+        static const size_t kInitialEdgeTableCapacity = 1 << 16;
+        const size_t max_new_edges = std::min<size_t>(
+            G->number_of_edges() / 2 + 1,
+            static_cast<size_t>(num_nodes) * (num_nodes - 1) / 2 + 1);
+        growt::uaGrow<xxhash<uint64_t> > new_edges(
+            std::min(max_new_edges, kInitialEdgeTableCapacity));
         t.restart();
         std::vector<size_t> cur_degrees(num_nodes);
 #pragma omp parallel
