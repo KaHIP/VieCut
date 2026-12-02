@@ -119,6 +119,13 @@ class pr_cascade {
             for (auto& e : *into) e.second = ac[e.first];
         };
 
+        // Size of each list at its last compaction. A vertex is only worth
+        // re-testing once its list has grown appreciably since then, which is
+        // what keeps the absorbing side of a merge from being re-aggregated
+        // after every single merge; see the re-queue below.
+        std::vector<size_t> clean(n);
+        for (NodeID v = 0; v < n; ++v) clean[v] = adj[v].size();
+
         std::vector<uint8_t> queued(n, 1);
         std::vector<NodeID> work(n);
         for (NodeID v = 0; v < n; ++v) work[v] = n - 1 - v;
@@ -140,6 +147,7 @@ class pr_cascade {
             }
             compact(v, st1, ac1, ep, &nb1);
             adj[v].assign(nb1.begin(), nb1.end());
+            clean[v] = adj[v].size();
 
             NodeID partner = UNDEFINED_NODE;
             EdgeWeight w_link = 0;
@@ -199,7 +207,26 @@ class pr_cascade {
             parent[small] = big;
             ++merges;
             if (deg[big] > 0 && deg[big] < *bound) *bound = deg[big];
-            if (!queued[big]) { queued[big] = 1; work.push_back(big); }
+            // The cascade is near-linear only if a list is re-aggregated a
+            // bounded number of times per entry spliced into it. Re-queueing
+            // the absorbing vertex after every merge breaks that: on a
+            // heavy-tailed graph a hub absorbs thousands of vertices one at a
+            // time, and each of those merges makes the next test walk the
+            // whole hub again, so a call costs merges times degree. On the
+            // 2-core of wiki-Talk (121810 vertices, 1348302 edges) that cost
+            // 43s of a 43s solve.
+            //
+            // Deferring the re-test until the list has grown by half pays for
+            // each aggregation out of the entries newly spliced in, which
+            // bounds the total work by the entries the merges move. It only
+            // ever delays or drops a test, never merges on stale data: a
+            // merge still happens on an exactly aggregated neighbourhood with
+            // exact degrees, so the degree of every vertex removed is still
+            // recorded in *bound before it goes, which is what lets the tests
+            // fire at equality.
+            if (adj[big].size() >= clean[big] + clean[big] / 2 + 8) {
+                if (!queued[big]) { queued[big] = 1; work.push_back(big); }
+            }
         }
 
         if (merges > 0) {
